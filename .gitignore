@@ -1,0 +1,13 @@
+# Private values. These must never reach GitHub.
+.env
+*.postman_environment.json
+
+__pycache__/
+.pytest_cache/
+.venv/
+test-results/
+storage/
+node_modules/
+dist/
+.idea/
+.vscode/

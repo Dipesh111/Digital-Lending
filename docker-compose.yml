@@ -1,0 +1,75 @@
+# First run setup.cmd (Windows) or ./setup.sh (Mac, Linux). It creates .env with private values.
+# Then: docker compose up --build
+name: digital-lending
+
+x-app: &app
+  build: backend
+  image: digital-lending-api
+  environment: &env
+    DATABASE_URL: postgresql+psycopg://lending:${DB_PASSWORD:?Run setup.cmd or setup.sh first}@db:5432/lending
+    JWT_SECRET: ${JWT_SECRET:?Run setup.cmd or setup.sh first}
+    REDIS_URL: redis://redis:6379/0
+    BUREAU_URL: http://bureau:8090
+    MAIL_HOST: ${MAIL_HOST:-mail}
+    MAIL_PORT: ${MAIL_PORT:-1025}
+    TEST_MODE: ${TEST_MODE:-false}
+    TEST_KEY: ${TEST_KEY:-}
+    SEED_PASSWORD: ${SEED_PASSWORD:-}
+  volumes: ["files:/data"]
+  restart: unless-stopped
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: lending
+      POSTGRES_USER: lending
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Run setup.cmd or setup.sh first}
+    ports: ["127.0.0.1:5433:5432"]
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U lending -d lending"], interval: 3s, retries: 20 }
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 3s, retries: 20 }
+    restart: unless-stopped
+
+  mail:
+    image: axllent/mailpit:latest
+    ports: ["127.0.0.1:8026:8025"]
+    restart: unless-stopped
+
+  bureau:
+    build: backend
+    image: digital-lending-api
+    command: ["uvicorn", "app.fake_bureau:app", "--host", "0.0.0.0", "--port", "8090"]
+    restart: unless-stopped
+
+  api:
+    <<: *app
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      bureau: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/api/v1/health', timeout=3)"]
+      interval: 5s
+      retries: 30
+
+  worker:
+    <<: *app
+    command: ["celery", "-A", "app.tasks:worker", "worker", "--beat", "--schedule", "/tmp/beat", "--concurrency", "2", "--loglevel", "info"]
+    depends_on:
+      api: { condition: service_healthy }
+
+  web:
+    build: frontend
+    ports: ["4000:80"]
+    depends_on: [api]
+    restart: unless-stopped
+
+volumes:
+  db:
+  files:
